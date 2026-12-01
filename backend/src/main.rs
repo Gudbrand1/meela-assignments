@@ -1,78 +1,62 @@
+//! Meela client-intake backend.
+//!
+//! A small REST JSON API over SQLite for a multi-step intake form that supports partial submission
+//! and resume-later. The frontend is a separate app (see `../frontend`) that talks to this API.
+
+mod database;
+mod error;
+mod models;
+mod routes;
+
 use std::env;
 
 use log::info;
 use poem::{
-    EndpointExt, Route, Server,
-    endpoint::{StaticFileEndpoint, StaticFilesEndpoint},
-    error::ResponseError,
-    get, handler,
-    http::StatusCode,
-    listener::TcpListener,
-    web::{Data, Json, Path},
+    EndpointExt, Route, Server, get, listener::TcpListener, middleware::Cors, post,
 };
-use serde::Serialize;
-use sqlx::SqlitePool;
 
-#[derive(Debug, thiserror::Error)]
-enum Error {
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    #[error(transparent)]
-    Sqlx(#[from] sqlx::Error),
-    #[error(transparent)]
-    Var(#[from] std::env::VarError),
-    #[error(transparent)]
-    Dotenv(#[from] dotenv::Error),
-    #[error("Query failed")]
-    QueryFailed,
-}
+use crate::routes::{
+    complete_submission, create_submission, delete_submission, get_submission, update_submission,
+};
 
-impl ResponseError for Error {
-    fn status(&self) -> StatusCode {
-        StatusCode::INTERNAL_SERVER_ERROR
-    }
-}
-
-async fn init_pool() -> Result<SqlitePool, Error> {
-    let pool = SqlitePool::connect(&env::var("DATABASE_URL")?).await?;
-    Ok(pool)
-}
-
-#[derive(Serialize)]
-struct HelloResponse {
-    hello: String,
-}
-
-#[handler]
-async fn hello(
-    Data(pool): Data<&SqlitePool>,
-    Path(name): Path<String>,
-) -> Result<Json<HelloResponse>, Error> {
-    let r = sqlx::query!("select concat('Hello ', $1) as hello", name)
-        .fetch_one(pool)
-        .await?;
-    let Some(hello) = r.hello else {
-        Err(Error::QueryFailed)?
-    };
-
-    Ok(Json(HelloResponse { hello }))
-}
+/// Address the server binds to.
+const BIND_ADDRESS: &str = "0.0.0.0:3005";
 
 #[tokio::main]
-async fn main() -> Result<(), Error> {
-    dotenv::dotenv()?;
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    dotenv::dotenv().ok();
     env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
 
-    info!("Initialize db pool");
-    let pool = init_pool().await?;
-    let app = Route::new()
-        .at("/api/hello/:name", get(hello))
-        .at("/favicon.ico", StaticFileEndpoint::new("www/favicon.ico"))
-        .nest("/static/", StaticFilesEndpoint::new("www"))
-        .at("*", StaticFileEndpoint::new("www/index.html"))
+    // DATABASE_URL is required (from the environment or `.env`). There is no default, so a missing
+    // value fails fast instead of silently pointing at some unintended database - and it keeps the
+    // app consistent with the `make dev-backend` guard, which also refuses to run without `.env`.
+    let database_url = env::var("DATABASE_URL")
+        .map_err(|_| "DATABASE_URL must be set - copy backend/.env.example to backend/.env")?;
+
+    info!("initialising database pool and running migrations");
+    let pool = database::initialize_pool(&database_url).await?;
+
+    let api_routes = Route::new()
+        .at("/submissions", post(create_submission))
+        .at(
+            "/submissions/:id",
+            get(get_submission)
+                .patch(update_submission)
+                .delete(delete_submission),
+        )
+        .at("/submissions/:id/complete", post(complete_submission));
+
+    let application = Route::new()
+        .nest("/api", api_routes)
+        // TODO : Permissive Cross-Origin Resource Sharing so the frontend
+        // (a separate origin, the Vite dev server) can call the API.
+        // If hosted I would restrict the allowed origins.
+        .with(Cors::new())
         .data(pool);
-    Server::new(TcpListener::bind("0.0.0.0:3005"))
-        .run(app)
+
+    info!("listening on http://{BIND_ADDRESS}");
+    Server::new(TcpListener::bind(BIND_ADDRESS))
+        .run(application)
         .await?;
 
     Ok(())

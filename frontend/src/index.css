@@ -1,0 +1,28 @@
+@import 'tailwindcss';
+
+/*
+ * Meela design tokens.
+ *
+ * These hex values and names are taken from Meela's website custom CSS properties
+ * (example: `--color-burgundy: #6b1f2c`). Expressing them in a Tailwind v4 `@theme` block mirrors
+ * Meela's own CSS-first Tailwind setup, so utilities like `bg-light-pink`, `text-burgundy` and
+ * `bg-neon` map to the real brand palette.
+ *
+ * Fonts: Inter (body) and Space Grotesk (display) are both used by Meela and are free via Google
+ * Fonts. I decided against using the Trial fonts for "Fenul Standard".
+ */
+@theme {
+  --color-burgundy: #6b1f2c;
+  --color-pink: #ff98a4;
+  --color-light-pink: #fcd8dd;
+  --color-green: #06332b;
+  --color-light-green: #cadcd9;
+  --color-neon: #ebff00;
+
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Space Grotesk', system-ui, sans-serif;
+}
+
+body {
+  @apply bg-pink font-sans text-burgundy antialiased;
+}
